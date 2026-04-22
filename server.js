@@ -1,14 +1,64 @@
 const express = require('express');
 const cors = require('cors');
+const fs = require('fs');
+const path = require('path');
 const { MercadoPagoConfig, Preference } = require('mercadopago');
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 app.use(cors()); // permite que el HTML se conecte al servidor
 
 // ── Configuración Mercado Pago ──
 const client = new MercadoPagoConfig({
   accessToken: process.env.MP_ACCESS_TOKEN, // se configura en Railway, nunca en el código
+});
+
+// ── Storage de productos importados ──
+// Se guarda en un archivo JSON en el servidor para que persista entre reinicios.
+// En Railway el filesystem puede resetearse en cada deploy, pero los datos
+// sobreviven reinicios normales. Para máxima persistencia usar una variable
+// de entorno o una DB, pero para este uso es más que suficiente.
+const PRODUCTOS_FILE = path.join(__dirname, 'productos_importados.json');
+
+function leerProductos() {
+  try {
+    if (fs.existsSync(PRODUCTOS_FILE)) {
+      return JSON.parse(fs.readFileSync(PRODUCTOS_FILE, 'utf8'));
+    }
+  } catch (e) {
+    console.error('Error leyendo productos:', e);
+  }
+  return {};
+}
+
+function guardarProductos(data) {
+  try {
+    fs.writeFileSync(PRODUCTOS_FILE, JSON.stringify(data), 'utf8');
+  } catch (e) {
+    console.error('Error guardando productos:', e);
+  }
+}
+
+// ── GET /productos — todos los usuarios cargan el catálogo desde acá ──
+app.get('/productos', (req, res) => {
+  const productos = leerProductos();
+  res.json(productos);
+});
+
+// ── PUT /productos — solo el admin sube los productos importados ──
+app.put('/productos', (req, res) => {
+  const data = req.body;
+  if (typeof data !== 'object' || Array.isArray(data)) {
+    return res.status(400).json({ error: 'Formato inválido' });
+  }
+  guardarProductos(data);
+  res.json({ ok: true, total: Object.keys(data).length });
+});
+
+// ── DELETE /productos — el admin puede limpiar el catálogo ──
+app.delete('/productos', (req, res) => {
+  guardarProductos({});
+  res.json({ ok: true });
 });
 
 // ── Ruta principal: crear preferencia de pago ──
@@ -99,3 +149,4 @@ app.get('/', (req, res) => {
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Servidor corriendo en puerto ${PORT}`));
+
